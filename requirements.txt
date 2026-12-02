@@ -1,0 +1,4 @@
+# 不要写死 av 版本：Python 3.14 上只有 av>=19 提供 wheel，
+# 而 faster-whisper 1.2.x 传给 av.open() 的 metadata_errors 在 av 19 已移除。
+# asr_server.py 内置按需降级兼容层，新旧 PyAV 都能正常工作。
+faster-whisper>=1.0.3

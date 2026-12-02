@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>面试实时提词器 · 本地版</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Crect x='10' y='9' width='4' height='14' rx='2' fill='white'/%3E%3Crect x='18' y='12' width='4' height='8' rx='2' fill='white'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<div class="app" id="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark"></span>
+      <div>
+        <h1>面试实时提词器</h1>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span class="pill" id="statusBadge">未开始</span>
+      <button class="icon-btn" id="btnHelp" title="使用说明">?</button>
+      <button class="icon-btn" id="btnSettings" title="设置">⚙</button>
+    </div>
+  </header>
+
+  <section class="controls">
+    <label class="field">
+      <span>声音来源</span>
+      <select id="sourceSel">
+        <option value="mic">麦克风（外放 / 现场）</option>
+        <option value="tab">标签页音频（线上会议）</option>
+        <option value="both">麦克风 + 标签页</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>识别引擎</span>
+      <select id="engineSel">
+        <option value="browser">浏览器实时识别</option>
+        <option value="whisper">本地 Whisper 服务</option>
+      </select>
+    </label>
+    <label class="field field-url" id="urlField" hidden>
+      <span>服务地址 <span class="svc-state" id="serviceState">未检测</span></span>
+      <input id="whisperUrl" type="text" value="http://127.0.0.1:8787" spellcheck="false">
+    </label>
+    <div class="control-btns">
+      <button class="btn btn-primary" id="btnStart">开始聆听</button>
+      <button class="btn" id="btnPause" disabled>暂停</button>
+      <button class="btn" id="btnStop" disabled>停止</button>
+      <button class="btn btn-outline" id="btnPip">悬浮窗</button>
+      <button class="btn" id="btnDock">页内悬浮</button>
+      <label class="switch" id="aiSwitch" title="AI 兜底回答：没有命中题卡时，用本机大模型自动生成一份（完全离线）。关掉后仍可手动点「AI 生成」。">
+        <input type="checkbox" id="swAiFallback" role="switch" aria-label="AI 兜底回答">
+        <span class="sw-track"><span class="sw-knob"></span></span>
+        <span class="sw-text">AI 兜底</span>
+      </label>
+    </div>
+  </section>
+
+  <div class="embed-warn" id="embedWarn" hidden>
+    <span class="warn-icon">!</span>
+    <div class="warn-text" id="embedWarnText">当前页面嵌在预览面板里，浏览器会拦截标签页/屏幕共享，并提示 “must be called from a user gesture handler”。请用真实浏览器窗口打开后再操作。</div>
+    <a class="btn btn-tiny" id="lnkOpenExternal" href="#" target="_blank" rel="noopener">在浏览器打开</a>
+  </div>
+
+  <section class="source-bar" id="sourceBar" hidden>
+    <div class="source-row">
+      <button class="btn btn-small btn-primary" id="btnPickTab">① 选择要听的标签页</button>
+      <span class="source-state" id="sourceInfo">尚未选择音源</span>
+      <button class="btn btn-tiny" id="btnClearTab" hidden>清除</button>
+      <div class="spacer"></div>
+      <div class="level" title="实时音量：说话时会跳动"><div class="level-fill" id="levelFill"></div></div>
+      <span class="muted small level-text" id="levelText">音量 —</span>
+    </div>
+    <div class="source-guide">
+      <b>浏览器弹窗里这样选：</b>切到「<b>Chrome 标签页</b>」→ 选中<b>正在开面试的那个标签页</b>（别选本页）→ 打开左下角「<b>分享标签页音频</b>」→ 点「分享」。
+    </div>
+  </section>
+
+  <div class="combo-warn" id="comboWarn" hidden>
+    <span class="warn-icon">!</span>
+    <div class="combo-text"><b>这个组合收不到对方的声音</b>：浏览器自带识别只能听默认麦克风，听不到标签页音频。旧版靠「外放回环」把标签页声音播出来再让麦克风二次拾取，会听到两遍声音（重音、啸叫），戴耳机时还完全失效 —— 现已默认关闭。</div>
+    <button class="btn btn-small btn-primary" id="btnComboWhisper">切到本地 Whisper</button>
+    <button class="btn btn-small" id="btnComboMic">改用麦克风</button>
+  </div>
+
+  <div class="service-help" id="serviceHelp" hidden>
+    <div class="svc-head">
+      <span class="warn-icon">!</span>
+      <b id="serviceHelpTitle">本地 Whisper 服务未连接</b>
+      <span class="muted small" id="serviceHelpAddr"></span>
+      <div class="spacer"></div>
+      <button class="btn btn-tiny" id="btnCheckService">重新检测</button>
+      <button class="btn btn-tiny" id="btnIgnoreService">忽略并继续</button>
+    </div>
+    <div class="svc-body">
+      <p id="serviceTip">如果只是现场 / 外放用麦克风，<b>不需要这个服务</b>：直接切回「浏览器实时识别」即可，零配置、延迟还更低。</p>
+      <div class="svc-diag" id="serviceDiag" hidden></div>
+      <div class="svc-cmds" id="serviceCmds">
+        <div class="cmd-row"><span class="muted small">需要完全离线识别时，在项目目录执行：</span><code id="cmd1">./start.sh --whisper</code><button class="btn btn-tiny" data-copy="cmd1">复制</button></div>
+        <p class="muted small">首次会自动装依赖并下载约 460MB 模型，需要联网；等终端出现「模型就绪，服务监听…」再回来点重新检测。页面已在别处运行时可用 <code>./start.sh --asr-only</code> 只起服务。若 pip 报 ctranslate2 找不到匹配的 wheel，改用 Python 3.11 / 3.12 再试。下载的只是模型，音频始终留在本机。</p>
+        <div class="cmd-row"><span class="muted small">或者手动：</span><code id="cmd2">python3 -m pip install -r requirements.txt &amp;&amp; python3 asr_server.py</code><button class="btn btn-tiny" data-copy="cmd2">复制</button></div>
+        <div class="cmd-row"><span class="muted small">报 LocalEntryNotFoundError / ConnectTimeout（连不上 Hugging Face）：</span><code id="cmd3">python3 download_model.py</code><button class="btn btn-tiny" data-copy="cmd3">复制</button></div>
+        <p class="muted small">官方 huggingface.co 国内常超时，这个脚本改走 hf-mirror 镜像把模型下到 <code>models/</code>，支持断点续传；下完服务会自动优先读本地目录，之后完全离线。想快可加 <code>--model tiny</code>（约 75MB）。服务本身也会自动用镜像。</p>
+      </div>
+      <div class="svc-actions">
+        <button class="btn btn-small btn-primary" id="btnUseBrowserEngine">改用浏览器实时识别</button>
+        <span class="muted small" id="serviceRunHint">服务要留在另一个终端窗口里跑着，别关掉。改完记得把「识别引擎」切回「本地 Whisper 服务」。</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="engine-hint" id="engineHint"></div>
+
+  <main class="grid">
+
+    <section class="panel panel-left">
+      <div class="panel-head">
+        <h2>实时转写</h2>
+        <div class="head-actions">
+          <span class="muted small" id="engineStatus">引擎未启动</span>
+          <button class="link-btn" id="btnClearTranscript">清空</button>
+        </div>
+      </div>
+      <div class="transcript" id="transcript">
+        <p class="empty-hint" id="emptyHint">点「开始聆听」后，面试官的问题会出现在这里。<br>识别有误？点一下下面的问题框就会清空，直接重打即可。</p>
+      </div>
+
+      <div class="question-block">
+        <div class="panel-head compact">
+          <h2>当前问题</h2>
+          <span class="muted small" id="matchInfo">等待问题</span>
+        </div>
+        <textarea id="questionInput" rows="2" placeholder="识别到的问题会落在这里；点一下即清空重打，回车匹配（题目 + 答案一起搜）…"></textarea>
+        <div class="row">
+          <button class="btn btn-small btn-primary" id="btnMatch">立即匹配</button>
+        </div>
+      </div>
+
+      <div class="manual-block">
+        <label class="muted small">手动输入 / 练习模式</label>
+        <div class="row">
+          <input id="manualInput" type="text" placeholder="例如：为什么离开上一家公司">
+          <button class="btn btn-small" id="btnManual">送入</button>
+        </div>
+      </div>
+
+      <div class="library-block">
+        <div class="panel-head compact">
+          <h2>我的答题卡</h2>
+          <span class="muted small" id="cardCount">0 张</span>
+        </div>
+        <div class="library-btns">
+          <button class="btn btn-small" id="btnAddCard">新增</button>
+          <button class="btn btn-small" id="btnEditCard">编辑当前</button>
+          <button class="btn btn-small" id="btnImport">导入 JSON</button>
+          <button class="btn btn-small" id="btnExport">导出</button>
+          <button class="btn btn-small btn-quiet" id="btnReset">恢复默认</button>
+        </div>
+        <input type="file" id="importFile" accept=".json,application/json" hidden>
+      </div>
+    </section>
+
+    <section class="panel panel-right" id="cardPanel">
+      <div class="card-head">
+        <div class="card-head-top">
+          <span class="tag tag-cat" id="cardCat">—</span>
+          <span class="tag" id="cardConf">等待</span>
+          <span class="muted small" id="cardSecs">建议 —</span>
+          <div class="spacer"></div>
+          <button class="icon-btn" id="btnHide" title="隐藏要点 (Esc)">◱</button>
+        </div>
+        <h2 id="cardTitle">等待面试官提问</h2>
+        <div class="alt-tabs" id="altTabs"></div>
+      </div>
+
+      <div class="timer-row">
+        <div class="timer" id="timer">00:00</div>
+        <div class="timer-meta">
+          <span class="muted small" id="timerTarget">建议时长 —</span>
+          <div class="progress"><div class="progress-fill" id="progressFill"></div></div>
+        </div>
+        <button class="btn btn-small" id="btnTimer">开始计时</button>
+      </div>
+
+      <ul class="bullets" id="bullets">
+        <li class="bullets-empty">要点会显示在这里。</li>
+      </ul>
+
+      <div class="detail-box" id="detailBox">
+        <div class="detail-head">
+          <b class="dt-label">完整回答</b>
+          <span class="muted small" id="detailMeta">标准版</span>
+          <div class="detail-tabs" id="detailTabs"></div>
+          <div class="spacer"></div>
+          <button class="icon-btn" id="btnDetailClose" title="收起">×</button>
+        </div>
+        <div class="detail-text" id="detailText"></div>
+      </div>
+
+      <div class="ai-box" id="aiBox" hidden>
+        <div class="ai-head">
+          <b class="ai-label">AI 兜底回答</b>
+          <div class="spacer"></div>
+          <span class="ai-spinner" id="aiSpinner" hidden></span>
+          <button class="icon-btn" id="btnAiClose" title="收起">×</button>
+        </div>
+        <div class="ai-text" id="aiText"></div>
+        <div class="ai-note muted small" id="aiNote"></div>
+      </div>
+
+      <div class="card-foot">
+        <div class="row">
+          <button class="btn btn-tiny" id="btnDetail">完整回答</button>
+          <button class="btn btn-tiny" id="btnAiGen" title="用本地大模型生成答案">AI 生成</button>
+          <button class="btn btn-tiny" id="btnFontDown">A−</button>
+          <button class="btn btn-tiny" id="btnFontUp">A+</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span id="footStatus">就绪</span>
+    <span id="footPip">悬浮窗：未打开</span>
+  </footer>
+</div>
+
+<div class="dock" id="dockPanel" hidden>
+  <div class="dock-head" id="dockHandle">
+    <span class="dot"></span><span class="label">提词器 · 页内悬浮</span>
+    <div class="spacer"></div>
+    <span class="tm" id="dockTimer">00:00</span>
+    <button class="icon-btn" id="btnDockClose" title="关闭">×</button>
+  </div>
+  <input class="dock-q" id="dockQ" type="text" spellcheck="false" autocomplete="off"
+         title="点一下清空重打，回车匹配答案（Esc 放回原问题）"
+         placeholder="搜题目或答案：输入关键词回车匹配；点一下清空重打">
+  <div class="dock-title" id="dockTitle">题库速查 · 题目 + 答案</div>
+  <div class="dock-list" id="dockList"></div>
+  <div class="dock-foot" id="dockTabs"></div>
+</div>
+
+<div class="modal-mask" id="editorModal" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <h2 id="editorTitle">编辑答题卡</h2>
+      <button class="icon-btn" id="btnEditorClose">×</button>
+    </div>
+    <div class="modal-body">
+      <label class="field"><span>分类</span><input id="edCat" type="text" placeholder="项目 / 动机 / 压力…"></label>
+      <label class="field"><span>示例问法</span><input id="edQ" type="text" placeholder="讲一个你最有代表性的项目"></label>
+      <label class="field"><span>面试官的说法（每行一条，写他说出口的那半句）</span><textarea id="edKeys" rows="5" placeholder="讲一个你最有代表性的项目&#10;你做过什么项目&#10;说个案例&#10;有哪些拿得出手的经历"></textarea></label>
+      <label class="field"><span>要点（每行一条，建议 4-5 条）</span><textarea id="edBullets" rows="7" placeholder="S 背景：…&#10;T 任务：…"></textarea></label>
+      <label class="field"><span>考察点（对应 JD 哪一条）</span><input id="edJd" type="text" placeholder="例如：3 年以上经验 + 从 0 到 1 落地"></label>
+      <label class="field"><span>建议时长（秒）</span><input id="edSecs" type="number" min="10" max="600" value="90"></label>
+      <label class="field"><span>完整推荐回答（标准版）</span><textarea id="edDetail" rows="5" placeholder="完整回答原文…"></textarea></label>
+      <label class="field"><span>精简版回答（可选）</span><textarea id="edShort" rows="3" placeholder="更短的一版…"></textarea></label>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-danger" id="btnDeleteCard">删除这张</button>
+      <div class="spacer"></div>
+      <button class="btn" id="btnEditorCancel">取消</button>
+      <button class="btn btn-primary" id="btnEditorSave">保存</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-mask" id="settingsModal" hidden>
+  <div class="modal modal-sm">
+    <div class="modal-head">
+      <h2>设置</h2>
+      <button class="icon-btn" id="btnSettingsClose">×</button>
+    </div>
+    <div class="modal-body">
+      <label class="check"><input type="checkbox" id="setAutoTimer" checked><span>匹配到新卡片时自动开始计时</span></label>
+      <label class="check"><input type="checkbox" id="setAutoMatch" checked><span>连续聆听时自动切卡（关闭后只手动确认）</span></label>
+      <label class="check"><input type="checkbox" id="setFollowUp" checked><span>识别到「能具体说说吗」等追问时沿用当前卡片</span></label>
+      <label class="check"><input type="checkbox" id="setShowAnswer" checked><span>默认显示完整回答（主界面与悬浮窗，按 D 仍可临时收起）</span></label>
+      <label class="check"><input type="checkbox" id="setPreferAnswered" checked><span>匹配时优先显示写了完整回答的卡片</span></label>
+      <label class="check"><input type="checkbox" id="setLoopback"><span>允许「外放回环」（不推荐：会把对方声音播第二遍，产生重音/啸叫）</span></label>
+      <div class="settings-sub">转写方式（本地 Whisper）</div>
+      <label class="check"><input type="checkbox" id="setLive" checked><span>流式听写（推荐）：不等一句说完，对方边说文字边追加到「当前问题」，随时可点「立即匹配」</span></label>
+      <label class="field"><span>定稿静音（毫秒）：停顿超过此值就认为这一句说完了，自动匹配并开始计时</span><input id="setVadSilence" type="number" min="300" max="2500" step="100" value="1000"></label>
+      <label class="field"><span>新问题判定（毫秒）：已定稿后静默超过此值再开口，就当作新问题（问题框保留上一问，等新问题匹配上再整块换掉）</span><input id="setNewQ" type="number" min="1200" max="9000" step="200" value="3200"></label>
+      <label class="field"><span>最长单句时长（毫秒）：仅关闭流式听写时生效</span><input id="setChunk" type="number" min="6000" max="40000" step="1000" value="18000"></label>
+      <label class="field"><span>要点字号（px）</span><input id="setFont" type="number" min="14" max="30" value="18"></label>
+      <div class="settings-sub">没有对得上的题卡时 · 本地大模型兜底生成</div>
+      <label class="check"><input type="checkbox" id="setAutoGenerate"><span><b>只有没命中题卡时</b>才自动用本地大模型生成一段回答（等同顶栏的「AI 兜底」滑块；命中高 / 中匹配的卡片就不用 AI，卡片本身已经有答案），<b>边生成边逐字显示</b>在主界面和悬浮窗里。需先装 Ollama，完全离线——只把「问题 + 你准备过的主题」发给本机模型。</span></label>
+      <label class="field"><span>大模型类型</span>
+        <select id="setLlmProvider">
+          <option value="ollama">Ollama（本机，离线）</option>
+          <option value="openai">OpenAI 兼容接口（会走网络）</option>
+        </select>
+      </label>
+      <label class="field"><span>服务地址</span><input id="setLlmBase" type="text" value="http://127.0.0.1:11434" spellcheck="false"></label>
+      <label class="field"><span>模型名（留空 = 自动用本机已装的）</span><input id="setLlmModel" type="text" value="" placeholder="留空即自动选择；也可填 ollama list 里的名字" spellcheck="false"></label>
+      <div class="row">
+        <button class="btn btn-tiny" id="btnCheckLlm">检测本地大模型</button>
+        <span class="muted small" id="llmState">未检测</span>
+      </div>
+      <p class="muted small">Ollama 安装：<code>brew install ollama</code>（Mac）或官网下载；启动后 <code>ollama pull qwen3.5:4b</code> 拉一个中文友好的小模型即可。点「检测本地大模型」会列出<b>本机实际装了哪些模型</b>；模型名和本机对不上时，会自动改用本机已有的那个，并在结果里说明。生成只把「问题 + 你准备过的主题清单」发给本机模型，<b>不联网、不上传你的简历</b>（云端托管模型除外，会自动避开）。</p>
+    </div>
+    <div class="modal-foot">
+      <div class="spacer"></div>
+      <button class="btn btn-primary" id="btnSettingsSave">保存</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-mask" id="helpModal" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <h2>使用说明</h2>
+      <button class="icon-btn" id="btnHelpClose">×</button>
+    </div>
+    <div class="modal-body help-body">
+      <h3>当前题库</h3>
+      <p>已加载<b>通用 STAR 骨架题库（34 张）</b>。卡片只提供记忆锚点，面试时请用自己的话表达，不要照稿念。</p>
+
+      <h3>现场 / 外放面试：三步开始</h3>
+      <ol>
+        <li>在项目目录运行 <code>./start.sh</code>，用<b>真实浏览器窗口</b>打开 <code>http://127.0.0.1:8000</code>（不要用对话预览面板，也不要双击 HTML 文件）。</li>
+        <li>「声音来源」保持<b>麦克风</b>，「识别引擎」保持<b>浏览器实时识别</b>。</li>
+        <li>点「开始聆听」授权麦克风；点「悬浮窗」把提词器拖到摄像头附近。</li>
+      </ol>
+
+      <h3>线上会议：听对方的声音</h3>
+      <ol>
+        <li>「声音来源」选<b>标签页音频</b>，点「① 选择要听的标签页」。</li>
+        <li>在弹窗里切到「<b>Chrome 标签页</b>」，选中<b>正在开面试的标签页</b>（不要选提词器自己）。</li>
+        <li>勾选左下角「<b>分享标签页音频</b>」，点「分享」；确认顶部音量条会跳动。</li>
+        <li>再点「开始聆听」。中途换会议标签页，用浏览器共享条上的「切换标签页」。</li>
+      </ol>
+      <p>这一弹窗<b>必须由你亲自点击按钮触发</b>；macOS 共享「整个屏幕」不带声音。选标签页音频需先启动本地服务：<code>./start.sh --whisper</code>。</p>
+
+      <h3>练习与误识别</h3>
+      <p>可先用「手动输入」敲题练习。识别不准时，点一下「当前问题」框会清空，直接敲关键词（如「离职」）后回车重新匹配；按 <code>Esc</code> 放回原问题。答案正文里的关键词也能搜到。</p>
+
+      <h3>要求</h3>
+      <p>仅作记忆锚点，请确认对方平台允许参考自备笔记；建议用于练习和模拟面试。音频与题卡均留在本机，不上传。</p>
+
+      <h3>快捷键</h3>
+      <p><code>空格</code> 暂停/继续　<code>↑ ↓</code> 要点　<code>1 2 3</code> 备选卡　<code>D</code> 完整回答　<code>T</code> 计时　<code>F</code> 悬浮窗　<code>G</code> 页内悬浮　<code>Esc</code> 防窥</p>
+    </div>
+    <div class="modal-foot"><div class="spacer"></div><button class="btn btn-primary" id="btnHelpOk">知道了</button></div>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script src="data/stories.js"></script>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
